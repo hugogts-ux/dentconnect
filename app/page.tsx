@@ -11,10 +11,10 @@ import {
 
 // Photos Unsplash sélectionnées manuellement — dentaire/médical HD
 const PHOTOS = {
-  cabinetModerne:  'https://images.unsplash.com/photo-1629909615957-be38d48fbbe4?w=800&q=85&fit=crop',
-  dentisteAtWork:  'https://images.unsplash.com/photo-1588776814546-1ffbb172d4a3?w=800&q=85&fit=crop',
-  equipement:      'https://images.unsplash.com/photo-1606811971618-4486d14f3f99?w=800&q=85&fit=crop',
-  cabinetReception:'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?w=800&q=85&fit=crop',
+  cabinetModerne:  'https://images.unsplash.com/photo-1588776814546-1ffbb172d4a3?w=800&q=85&fit=crop',
+  dentisteAtWork:  'https://images.unsplash.com/photo-1609840114035-3c981b782dfe?w=800&q=85&fit=crop',
+  equipement:      'https://images.unsplash.com/photo-1598256989800-fe5f95da9787?w=800&q=85&fit=crop',
+  cabinetReception:'https://images.unsplash.com/photo-1629909613654-28e377c37b09?w=800&q=85&fit=crop',
   docteurF:        'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=200&q=80&fit=crop&crop=face',
   docteurM:        'https://images.unsplash.com/photo-1612349317150-e413f6a5b16d?w=200&q=80&fit=crop&crop=face',
   docteurF2:       'https://images.unsplash.com/photo-1594824476967-48c8b964273f?w=200&q=80&fit=crop&crop=face',
