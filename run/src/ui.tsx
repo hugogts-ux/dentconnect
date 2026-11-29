@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import { HOME, STORES, type Point, type Store } from './data'
+import { STORES, type Point, type Store } from './data'
 import { useApp } from './store'
 
 export function Logo({ size = 22, invert = false }: { size?: number; invert?: boolean }) {
@@ -130,9 +130,11 @@ const V_STREETS = [
   { x: 290, name: 'Robert-Bourassa' }, { x: 334, name: 'Rue McGill' },
 ]
 
-export function MapView({ path, runner, stores = [], className = '', showAllStores = false, highlight, extraPins = [], onStore }: {
-  path?: Point[]; runner?: Point; stores?: Store[]; className?: string; showAllStores?: boolean; highlight?: string; extraPins?: Point[]; onStore?: (id: string) => void
+export function MapView({ path, runner, stores = [], className = '', showAllStores = false, highlight, extraPins = [], onStore, home }: {
+  path?: Point[]; runner?: Point; stores?: Store[]; className?: string; showAllStores?: boolean; highlight?: string; extraPins?: Point[]; onStore?: (id: string) => void; home?: Point
 }) {
+  const { dest } = useApp()
+  const H = home ?? dest.pos
   const shown = showAllStores ? STORES : stores
   return (
     <svg viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" className={`block w-full h-full ${className}`} role="img" aria-label="Map of Downtown Montréal and Griffintown">
@@ -180,7 +182,7 @@ export function MapView({ path, runner, stores = [], className = '', showAllStor
       ))}
 
       {/* Home */}
-      <g transform={`translate(${HOME.x},${HOME.y})`} filter="url(#pinShadow)">
+      <g transform={`translate(${H.x},${H.y})`} filter="url(#pinShadow)">
         <circle r="9" fill="#ff4f1a" opacity=".18" />
         <path d="M-6 1 0-5 6 1v6h-12z" fill="#ff4f1a" stroke="#fff" strokeWidth="1.2" />
       </g>

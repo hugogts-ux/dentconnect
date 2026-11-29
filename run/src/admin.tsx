@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Activity, ArrowDownRight, ArrowUpRight, Bike, CheckCircle2, Clock, DollarSign, LayoutGrid, Percent, Search, Store as StoreIcon, Users, XCircle, X } from 'lucide-react'
-import { ADMIN_MISSIONS, cad, HOURLY, KPIS, MERCHANTS, RUNNERS, STORES, storeById, type AdminMission, type MissionStatus } from './data'
+import { ADMIN_MISSIONS, BRAND_DEMAND, cad, HOURLY, KPIS, MERCHANTS, RUNNERS, STORES, storeById, UNMATCHED_SAMPLES, type AdminMission, type MissionStatus } from './data'
 import { useApp } from './store'
 import { Avatar, Logo, MapView, Pill } from './ui'
 
@@ -13,7 +13,7 @@ const STATUS_TONE: Record<MissionStatus, 'run' | 'ok' | 'warn' | 'mute' | 'red' 
 const ACTIVE: MissionStatus[] = ['Searching', 'To store', 'Shopping', 'Delivering']
 
 export default function AdminDashboard() {
-  const { orders, deliveredToday, extraRevenue, toast } = useApp()
+  const { orders, unmatched, deliveredToday, extraRevenue, toast } = useApp()
   const [range, setRange] = useState<Range>('today')
   const [tab, setTab] = useState<Tab>('missions')
   const [filter, setFilter] = useState<'all' | 'active' | 'Delivered' | 'Cancelled'>('all')
@@ -26,7 +26,7 @@ export default function AdminDashboard() {
     id: o.id, customer: 'Alex M.', item: o.items.map(i => i.product).join(' + '), storeId: o.items[0].option.storeId,
     runner: o.stage >= 0 ? o.runner.name : undefined,
     status: o.cancelled ? 'Cancelled' : o.stage < 0 ? 'Searching' : o.stage <= 1 ? 'To store' : o.stage <= 3 ? 'Shopping' : o.stage === 4 ? 'Delivering' : 'Delivered',
-    fee: o.cancelled ? 0 : o.quote.fee, goods: o.actualGoods ?? o.quote.subtotal, mins: o.quote.mins, placed: new Date(o.createdAt).toLocaleTimeString('en-CA', { hour: '2-digit', minute: '2-digit', hour12: false }), area: 'Griffintown',
+    fee: o.cancelled ? 0 : o.quote.fee, goods: o.actualGoods ?? o.quote.subtotal, mins: o.quote.mins, placed: new Date(o.createdAt).toLocaleTimeString('en-CA', { hour: '2-digit', minute: '2-digit', hour12: false }), area: o.dest.area,
   }))
   const missions = [...live, ...ADMIN_MISSIONS]
 
@@ -158,6 +158,42 @@ export default function AdminDashboard() {
           </div>
           <div className="mt-4 h-2.5 rounded-full overflow-hidden flex">
             <span className="bg-ink" style={{ width: '72%' }} /><span className="bg-mute/50" style={{ width: `${(1 - 0.72 - k.margin) * 100}%` }} /><span className="bg-run" style={{ width: `${k.margin * 100}%` }} />
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 xl:grid-cols-2 gap-3">
+          <div className="bg-white rounded-[20px] border border-line p-5">
+            <h2 className="font-display text-[17px] font-semibold tracking-tight">Most requested brands</h2>
+            <p className="text-[12px] text-mute">Last 7 days · none are partners yet: each is a partnership lead</p>
+            <div className="mt-4 space-y-2.5">
+              {(() => {
+                const live: Record<string, number> = {}
+                orders.forEach(o => o.items.forEach(i => { if (i.brand) live[i.brand] = (live[i.brand] ?? 0) + 1 }))
+                const rows = BRAND_DEMAND.map(([b, n]) => [b, n + (live[b] ?? 0)] as [string, number])
+                Object.keys(live).filter(b => !rows.some(r => r[0] === b)).forEach(b => rows.push([b, live[b]]))
+                rows.sort((a, b) => b[1] - a[1])
+                const max = rows[0][1]
+                return rows.map(([b, n]) => (
+                  <div key={b} className="grid grid-cols-[88px_minmax(0,1fr)_36px] items-center gap-3 text-[14px]">
+                    <span className="font-medium truncate">{b}</span>
+                    <span className="h-2.5 rounded-full bg-paper overflow-hidden"><span className={`block h-full rounded-full ${live[b] ? 'bg-run' : 'bg-ink'}`} style={{ width: `${(n / max) * 100}%` }} /></span>
+                    <span className="tnum text-right text-mute">{n}</span>
+                  </div>
+                ))
+              })()}
+            </div>
+          </div>
+          <div className="bg-white rounded-[20px] border border-line p-5">
+            <h2 className="font-display text-[17px] font-semibold tracking-tight">Requests outside the catalogue</h2>
+            <p className="text-[12px] text-mute">Runners still went and found them. These tell us which shops to map next.</p>
+            <ul className="mt-3 divide-y divide-line">
+              {[...unmatched, ...UNMATCHED_SAMPLES].slice(0, 6).map((u, i) => (
+                <li key={u} className="py-2.5 flex items-center gap-3 text-[14px]">
+                  <span className="flex-1 min-w-0 truncate">{u}</span>
+                  {i < unmatched.length ? <Pill tone="run">just now</Pill> : <span className="text-[12px] text-mute">fulfilled</span>}
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
 

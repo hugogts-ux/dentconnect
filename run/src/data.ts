@@ -24,23 +24,33 @@ export type StringKey = keyof typeof STRINGS.en
 
 export type CategoryId =
   | 'groceries' | 'bakery' | 'pharmacy' | 'electronics' | 'flowers' | 'convenience' | 'parcel' | 'anything'
+  | 'fashion' | 'sports' | 'beauty' | 'books' | 'liquor' | 'cafe'
 
-export const CATEGORIES: { id: CategoryId; label: string; prompt: string }[] = [
-  { id: 'groceries', label: 'Groceries', prompt: 'Milk, eggs and two avocados' },
-  { id: 'bakery', label: 'Bakery', prompt: 'I need fresh croissants' },
-  { id: 'pharmacy', label: 'Pharmacy', prompt: 'Ibuprofen and throat lozenges' },
-  { id: 'electronics', label: 'Electronics', prompt: 'Get me a USB-C cable, 2 metres' },
-  { id: 'flowers', label: 'Flowers', prompt: 'Pick up flowers, something seasonal' },
+export const CATEGORIES: { id: CategoryId; label: string; prompt: string; grid?: boolean }[] = [
+  { id: 'fashion', label: 'Fashion', prompt: 'A white Uniqlo shirt, size M, to my office', grid: true },
+  { id: 'groceries', label: 'Groceries', prompt: 'Milk, eggs and two avocados', grid: true },
+  { id: 'bakery', label: 'Bakery', prompt: 'I need fresh croissants', grid: true },
+  { id: 'pharmacy', label: 'Pharmacy', prompt: 'Ibuprofen and throat lozenges', grid: true },
+  { id: 'electronics', label: 'Electronics', prompt: 'Get me a USB-C cable, 2 metres', grid: true },
+  { id: 'beauty', label: 'Beauty', prompt: 'A Sephora lipstick, nude shade, under $40', grid: true },
+  { id: 'flowers', label: 'Flowers', prompt: 'Pick up flowers, something seasonal', grid: true },
+  { id: 'anything', label: 'Anything else', prompt: '', grid: true },
   { id: 'convenience', label: 'Convenience', prompt: 'A compact umbrella, it’s pouring' },
-  { id: 'anything', label: 'Anything else', prompt: '' },
+  { id: 'sports', label: 'Sport', prompt: 'Nike running shoes, size 10' },
+  { id: 'books', label: 'Books', prompt: 'A notebook from Indigo' },
+  { id: 'liquor', label: 'Wine & spirits', prompt: 'A bottle of Champagne from the SAQ' },
+  { id: 'cafe', label: 'Café', prompt: 'Two oat lattes from Starbucks' },
+  { id: 'parcel', label: 'Parcel', prompt: 'Pick up my package' },
 ]
 
 export const EXAMPLES = [
+  'A white Uniqlo shirt, size M, to my office',
   'Get me a USB-C cable',
   'I need fresh croissants',
   'Pick up flowers',
   'Find an iPhone nearby',
   'Pick up my package',
+  'Champagne from the SAQ before 7 pm',
 ]
 
 export interface Point { x: number; y: number }
@@ -80,6 +90,7 @@ export const STORES: Store[] = [
 ]
 
 export const storeById = (id: string) => STORES.find(s => s.id === id)!
+export const storeName = (id: string) => storeById(id).name
 
 interface CatalogEntry {
   keys: string[]
@@ -109,7 +120,14 @@ const CATALOG: CatalogEntry[] = [
   { keys: ['package', 'parcel', 'colis', 'pick up my', 'return'], category: 'parcel', product: 'Parcel pickup · up to 10 kg', detail: 'Bring tracking code · pickup authorization', prices: { 'relais-wellington': 0, 'kiosque-bonaventure': 0 }, shopMins: 3 },
 ]
 
-export interface Option { storeId: string; price: number; km: number; mins: number }
+export interface Option { storeId: string; price: number; km: number; mins: number; label?: string }
+export type SizeKind = 'apparel' | 'waist' | 'shoe'
+export const SIZES: Record<SizeKind, string[]> = {
+  apparel: ['XS', 'S', 'M', 'L', 'XL', 'XXL'],
+  waist: ['28', '30', '32', '34', '36', '38'],
+  shoe: ['7', '8', '9', '10', '11', '12'],
+}
+export interface Attrs { color?: string; size?: string; qty: number }
 export interface MatchedItem {
   id: string
   category: CategoryId
@@ -117,36 +135,221 @@ export interface MatchedItem {
   detail: string
   options: Option[]
   custom: boolean
+  brand?: string
+  attrs: Attrs
+  sizeKind?: SizeKind
+  photoApproval: boolean
+  ageCheck: boolean
+  anyStore: boolean // generic item: any shop that carries it will do
+}
+export interface ParsedRequest { items: MatchedItem[]; budgetCap?: number; deadline?: string; toWork: boolean }
+
+/* ---------- Destinations ---------- */
+
+export interface Dest { id: 'home' | 'work'; label: string; address: string; area: string; pos: Point; handoff: string }
+export const DESTS: Dest[] = [
+  { id: 'home', label: 'Home', address: HOME_ADDRESS, area: 'Griffintown', pos: HOME, handoff: 'Buzz 1204 · concierge if absent' },
+  { id: 'work', label: 'Work', address: '1250 Boul. René-Lévesque O, 14th floor', area: 'Downtown', pos: { x: 246, y: 112 }, handoff: 'Reception desk · ask for Alex' },
+]
+export const kmBetween = (a: Point, b: Point) => Math.max(0.2, Math.round((Math.hypot(a.x - b.x, a.y - b.y) / 80 + 0.15) * 10) / 10)
+
+/* ---------- Words ---------- */
+
+const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+// Word match that works for accented French too (input is normalised first).
+const hasWord = (text: string, w: string) => new RegExp(`(^|[^a-z0-9])${norm(w).replace(/[.*+?^${}()|[\]\\&]/g, '\\$&')}($|[^a-z0-9])`).test(text)
+// Whole words only, plural allowed: "livre" must not match "livrer".
+const hasAny = (text: string, ws: string[]) => ws.some(w => hasWord(text, w) || hasWord(text, w + 's') || hasWord(text, w + 'es'))
+
+const COLORS: [string, string[]][] = [
+  ['white', ['white', 'blanc', 'blanche']], ['black', ['black', 'noir', 'noire']], ['navy', ['navy', 'marine']],
+  ['blue', ['blue', 'bleu', 'bleue']], ['grey', ['grey', 'gray', 'gris', 'grise']], ['beige', ['beige']], ['red', ['red', 'rouge']],
+  ['green', ['green', 'vert', 'verte']], ['pink', ['pink']], ['nude', ['nude']], ['brown', ['brown', 'marron', 'brun', 'brune']],
+]
+export const COLOR_HEX: Record<string, string> = { white: '#ffffff', black: '#1b1b1d', navy: '#1f2d4d', blue: '#4a78c2', grey: '#9a9a9e', beige: '#d9c7a7', red: '#c23a2b', green: '#4f7a4a', pink: '#e9a3b8', brown: '#7a5638', nude: '#d8a98f' }
+
+/* ---------- Brands: any store that sells it ---------- */
+
+interface ItemType { id: string; keys: string[]; label: string; base: number; category: CategoryId; size?: SizeKind; approval?: boolean }
+const ITEM_TYPES: ItemType[] = [
+  { id: 'tshirt', keys: ['t-shirt', 'tshirt', 'tee'], label: 'Crew-neck T-shirt', base: 19.9, category: 'fashion', size: 'apparel', approval: true },
+  { id: 'shirt', keys: ['shirt', 'chemise', 'oxford', 'blouse'], label: 'Oxford shirt', base: 49.9, category: 'fashion', size: 'apparel', approval: true },
+  { id: 'jeans', keys: ['jeans', 'jean', 'denim'], label: 'Slim-fit jeans', base: 59.9, category: 'fashion', size: 'waist', approval: true },
+  { id: 'hoodie', keys: ['hoodie', 'sweatshirt', 'sweater', 'pull'], label: 'Hoodie', base: 49.9, category: 'fashion', size: 'apparel', approval: true },
+  { id: 'jacket', keys: ['jacket', 'veste', 'coat', 'manteau', 'blouson'], label: 'Light jacket', base: 99.9, category: 'fashion', size: 'apparel', approval: true },
+  { id: 'dress', keys: ['dress', 'robe'], label: 'Midi dress', base: 69.9, category: 'fashion', size: 'apparel', approval: true },
+  { id: 'tie', keys: ['tie', 'cravate'], label: 'Silk tie', base: 39.9, category: 'fashion', approval: true },
+  { id: 'socks', keys: ['socks', 'sock', 'chaussettes'], label: 'Socks · 3-pack', base: 14.9, category: 'fashion' },
+  { id: 'leggings', keys: ['leggings', 'legging'], label: 'High-rise leggings', base: 98, category: 'sports', size: 'apparel', approval: true },
+  { id: 'sneakers', keys: ['sneakers', 'sneaker', 'shoes', 'chaussures', 'baskets', 'running shoes'], label: 'Running sneakers', base: 139.99, category: 'sports', size: 'shoe', approval: true },
+  { id: 'lipstick', keys: ['lipstick', 'rouge a levres', 'mascara', 'makeup', 'maquillage', 'foundation', 'fond de teint'], label: 'Lipstick', base: 32, category: 'beauty', approval: true },
+  { id: 'perfume', keys: ['perfume', 'parfum', 'fragrance', 'cologne'], label: 'Eau de parfum · 50 ml', base: 128, category: 'beauty' },
+  { id: 'skincare', keys: ['moisturizer', 'moisturiser', 'serum', 'sunscreen', 'creme hydratante', 'skincare'], label: 'Daily moisturizer', base: 45, category: 'beauty' },
+  { id: 'book', keys: ['book', 'livre', 'novel', 'roman', 'notebook', 'carnet'], label: 'Book · title as named', base: 24.99, category: 'books' },
+  { id: 'champagne', keys: ['champagne', 'bubbly', 'prosecco'], label: 'Bottle of Champagne', base: 64.75, category: 'liquor' },
+  { id: 'wine', keys: ['wine', 'vin', 'red wine', 'white wine'], label: 'Bottle of wine', base: 21.95, category: 'liquor' },
+  { id: 'coffee', keys: ['latte', 'coffee', 'cafe', 'cappuccino', 'espresso', 'americano'], label: 'Oat latte · large', base: 6.45, category: 'cafe' },
+  { id: 'airpods', keys: ['airpods', 'earbuds', 'ecouteurs'], label: 'AirPods Pro', base: 329, category: 'electronics' },
+  { id: 'iphone', keys: ['iphone'], label: 'iPhone 17 · 256 GB', base: 1279, category: 'electronics' },
+  { id: 'cable', keys: ['usb-c', 'usb c', 'cable', 'charger', 'chargeur'], label: 'USB-C charge cable · 2 m', base: 25, category: 'electronics' },
+]
+const itemType = (id: string) => ITEM_TYPES.find(t => t.id === id)!
+
+interface Brand { id: string; name: string; keys: string[]; stores: string[]; factor: number; sells: string[]; fallback: string; age?: boolean }
+const BRANDS: Brand[] = [
+  { id: 'uniqlo', name: 'Uniqlo', keys: ['uniqlo'], stores: ['uniqlo'], factor: 1, sells: ['tshirt', 'shirt', 'jeans', 'hoodie', 'jacket', 'dress', 'socks'], fallback: 'shirt' },
+  { id: 'zara', name: 'Zara', keys: ['zara'], stores: ['zara'], factor: 1.2, sells: ['tshirt', 'shirt', 'jeans', 'hoodie', 'jacket', 'dress'], fallback: 'shirt' },
+  { id: 'hm', name: 'H&M', keys: ['h&m', 'h et m', 'h and m', 'hm'], stores: ['hm'], factor: 0.7, sells: ['tshirt', 'shirt', 'jeans', 'hoodie', 'jacket', 'dress', 'socks'], fallback: 'tshirt' },
+  { id: 'simons', name: 'Simons', keys: ['simons'], stores: ['simons'], factor: 1.4, sells: ['tshirt', 'shirt', 'jeans', 'hoodie', 'jacket', 'dress', 'tie', 'perfume'], fallback: 'shirt' },
+  { id: 'aritzia', name: 'Aritzia', keys: ['aritzia'], stores: ['aritzia'], factor: 1.6, sells: ['tshirt', 'dress', 'jacket', 'hoodie'], fallback: 'dress' },
+  { id: 'lululemon', name: 'Lululemon', keys: ['lululemon', 'lulu'], stores: ['lululemon'], factor: 1, sells: ['leggings', 'hoodie', 'tshirt'], fallback: 'leggings' },
+  { id: 'nike', name: 'Nike', keys: ['nike'], stores: ['nike', 'sports-experts'], factor: 1.05, sells: ['sneakers', 'hoodie', 'tshirt', 'socks'], fallback: 'sneakers' },
+  { id: 'adidas', name: 'Adidas', keys: ['adidas'], stores: ['sports-experts'], factor: 1, sells: ['sneakers', 'hoodie', 'tshirt'], fallback: 'sneakers' },
+  { id: 'apple', name: 'Apple', keys: ['apple store', 'apple'], stores: ['apple', 'bestbuy', 'electro-cv'], factor: 1, sells: ['iphone', 'airpods', 'cable'], fallback: 'airpods' },
+  { id: 'sephora', name: 'Sephora', keys: ['sephora'], stores: ['sephora'], factor: 1, sells: ['lipstick', 'perfume', 'skincare'], fallback: 'lipstick' },
+  { id: 'indigo', name: 'Indigo', keys: ['indigo'], stores: ['indigo'], factor: 1, sells: ['book'], fallback: 'book' },
+  { id: 'saq', name: 'SAQ', keys: ['saq'], stores: ['saq-griffintown', 'saq-downtown'], factor: 1, sells: ['wine', 'champagne'], fallback: 'wine', age: true },
+  { id: 'starbucks', name: 'Starbucks', keys: ['starbucks'], stores: ['starbucks'], factor: 1, sells: ['coffee'], fallback: 'coffee' },
+  { id: 'tims', name: 'Tim Hortons', keys: ['tim hortons', 'tims', 'timmies'], stores: ['tims'], factor: 0.6, sells: ['coffee'], fallback: 'coffee' },
+  { id: 'bestbuy', name: 'Best Buy', keys: ['best buy', 'bestbuy'], stores: ['bestbuy'], factor: 1, sells: ['airpods', 'iphone', 'cable'], fallback: 'cable' },
+]
+export const BRAND_NAMES = BRANDS.filter(b => !['adidas', 'tims', 'bestbuy'].includes(b.id)).map(b => b.name)
+
+// Retail locations used for brand requests. Brand names identify where a runner shops; no affiliation is implied.
+const B = (id: string, name: string, category: CategoryId, address: string, area: Store['area'], x: number, y: number, hours = 'Open until 9 pm'): Store =>
+  ({ id, name, category, address, area, km: kmBetween({ x, y }, HOME), rating: 4.6, pos: { x, y }, hours })
+STORES.push(
+  B('uniqlo', 'Uniqlo · Sainte-Catherine', 'fashion', 'Rue Sainte-Catherine O', 'Downtown', 246, 62),
+  B('zara', 'Zara · Sainte-Catherine', 'fashion', 'Rue Sainte-Catherine O', 'Downtown', 300, 64),
+  B('hm', 'H&M · Sainte-Catherine', 'fashion', 'Rue Sainte-Catherine O', 'Downtown', 186, 64),
+  B('simons', 'Simons', 'fashion', 'Rue Sainte-Catherine O', 'Downtown', 224, 60),
+  B('aritzia', 'Aritzia', 'fashion', 'Rue Sainte-Catherine O', 'Downtown', 274, 62),
+  B('lululemon', 'Lululemon', 'sports', 'Rue Sainte-Catherine O', 'Downtown', 318, 62),
+  B('nike', 'Nike · Sainte-Catherine', 'sports', 'Rue Sainte-Catherine O', 'Downtown', 154, 64),
+  B('sports-experts', 'Sports Experts', 'sports', 'Rue Sainte-Catherine O', 'Downtown', 344, 74),
+  B('apple', 'Apple · Sainte-Catherine', 'electronics', 'Rue Sainte-Catherine O', 'Downtown', 262, 76),
+  B('bestbuy', 'Best Buy · Downtown', 'electronics', 'Rue Sainte-Catherine O', 'Downtown', 206, 76),
+  B('sephora', 'Sephora · Sainte-Catherine', 'beauty', 'Rue Sainte-Catherine O', 'Downtown', 290, 74),
+  B('indigo', 'Indigo · Downtown', 'books', 'Rue Sainte-Catherine O', 'Downtown', 230, 76),
+  B('saq-griffintown', 'SAQ · Griffintown', 'liquor', 'Rue Notre-Dame O', 'Griffintown', 182, 176, 'Open until 9 pm'),
+  B('saq-downtown', 'SAQ · Downtown', 'liquor', 'Rue Peel', 'Downtown', 210, 92, 'Open until 8 pm'),
+  B('starbucks', 'Starbucks · René-Lévesque', 'cafe', 'Boul. René-Lévesque O', 'Downtown', 230, 108, 'Open until 7 pm'),
+  B('tims', 'Tim Hortons · Peel', 'cafe', 'Rue Peel', 'Downtown', 210, 132, 'Open 24 h'),
+)
+
+// Shops that carry a generic item when no brand is named.
+const GENERIC_CARRIERS: Partial<Record<CategoryId, string[]>> = {
+  fashion: ['uniqlo', 'hm', 'simons'], sports: ['sports-experts', 'nike', 'lululemon'], beauty: ['sephora', 'pharm-peel'],
+  books: ['indigo'], liquor: ['saq-griffintown', 'saq-downtown'], cafe: ['starbucks', 'tims'],
 }
 
 const etaFor = (km: number, shopMins: number) => Math.round(9 + km * 5 + shopMins)
+const price = (n: number) => (n >= 100 ? Math.round(n) - 0.01 : Math.round(n * 10) / 10)
 
-export function analyze(text: string): MatchedItem[] {
-  const q = text.toLowerCase()
-  // Split on "and" / "+" / commas so "croissants and flowers" becomes a two-stop mission.
-  const parts = q.split(/\s+and\s+|\s*\+\s*|,\s*(?=\D)|\s+et\s+/).filter(Boolean)
-  const found: MatchedItem[] = []
-  const seen = new Set<CatalogEntry>()
-  for (const part of parts.length ? parts : [q]) {
-    const entry = CATALOG.find(c => c.keys.some(k => part.includes(k)))
-    if (entry && !seen.has(entry)) {
-      seen.add(entry)
-      const options = Object.entries(entry.prices).map(([storeId, price]) => {
-        const s = storeById(storeId)
-        return { storeId, price, km: s.km, mins: etaFor(s.km, entry.shopMins) }
-      })
-      found.push({ id: `i${found.length}`, category: entry.category, product: entry.product, detail: entry.detail, options, custom: false })
+function extractAttrs(raw: string, t: string): Attrs {
+  const color = COLORS.find(([, ws]) => ws.some(w => hasWord(t, w)))?.[0]
+  let size: string | undefined
+  const sm = t.match(/(?:size|taille|sz|pointure)\s*:?\s*([a-z0-9.]{1,4})/)
+  if (sm) size = sm[1].toUpperCase()
+  else {
+    const tok = raw.match(/(?:^|[\s,(])(XXS|XS|XXL|XL|S|M|L)(?=$|[\s,).])/)
+    if (tok) size = tok[1]
+    else if (/(^|\s)(xs|xl|xxl)(\s|$|,)/.test(t)) size = t.match(/(^|\s)(xs|xl|xxl)(\s|$|,)/)![2].toUpperCase()
+  }
+  const words: Record<string, number> = { two: 2, deux: 2, three: 3, trois: 3, four: 4, quatre: 4, six: 6 }
+  let qty = 1
+  const qm = t.match(/(?:^|\s)(\d{1,2})\s*(?:x\s+)?([a-z]+)/)
+  if (qm && !/^(m|metres?|metre|meters?|gb|go|ml|kg|km|h|pm|am|min|mins|minutes|l)$/.test(qm[2]) && !/(size|taille|avant|before|by|under|max|moins)\s*$/.test(t.slice(0, qm.index! + 1))) qty = +qm[1]
+  const xm = t.match(/[x×]\s?(\d{1,2})(?:\s|$)/)
+  if (xm) qty = +xm[1]
+  const wm = Object.keys(words).find(w => hasWord(t, w))
+  if (wm) qty = words[wm]
+  return { color, size, qty: Math.min(12, Math.max(1, qty)) }
+}
+
+function brandItem(brand: Brand | undefined, type: ItemType, attrs: Attrs, id: string, dest: Point): MatchedItem {
+  const carriers = brand ? brand.stores : GENERIC_CARRIERS[type.category] ?? ['dep-ottawa']
+  const options = carriers.map(storeId => {
+    const s = storeById(storeId)
+    const owner = BRANDS.find(b => b.stores[0] === storeId) ?? brand
+    const factor = brand ? brand.factor : owner?.factor ?? 1
+    const unit = price(type.base * factor)
+    const km = kmBetween(s.pos, dest)
+    const label = `${brand ? brand.name : owner?.name ?? s.name.split(' ·')[0]} ${type.label.toLowerCase()}`
+    return { storeId, price: Math.round(unit * attrs.qty * 100) / 100, km, mins: etaFor(km, type.category === 'cafe' ? 4 : 8), label }
+  })
+  const keepCase = /^(Oxford|AirPods|iPhone|USB-C|Eau)/.test(type.label)
+  const label = brand || attrs.color ? (keepCase ? type.label : type.label.charAt(0).toLowerCase() + type.label.slice(1)) : type.label
+  const product = [brand?.name, attrs.color, label].filter(Boolean).join(' ') + (attrs.qty > 1 ? ` × ${attrs.qty}` : '')
+  const detail = brand
+    ? brand.stores.length > 1 ? `Any ${brand.name} seller nearby: ${brand.stores.map(x => storeById(x).name.split(' ·')[0]).join(', ')}` : `Runner goes to the nearest ${brand.name}`
+    : `Any shop that carries it: ${carriers.map(x => storeById(x).name.split(' ·')[0]).join(', ')}`
+  return {
+    id, category: type.category, product: capitalize(product), detail, options, custom: false, brand: brand?.name, attrs,
+    sizeKind: type.size, photoApproval: !!type.approval, ageCheck: !!brand?.age || type.category === 'liquor', anyStore: !brand,
+  }
+}
+
+export function analyze(text: string, dest: Point = HOME): ParsedRequest {
+  const raw = text.trim()
+  const t = norm(raw)
+  const budgetM = t.match(/(?:under|below|max(?:imum)?|moins de|budget(?: de)?|less than)\s*\$?\s*(\d{1,5})/) ?? t.match(/\$\s?(\d{1,5})\s*(?:max|budget)/)
+  const dl = t.match(/(?:before|by|avant|pour|d'ici)\s*(\d{1,2})(?:(?:h|:)(\d{2})?|\s*(am|pm))/)
+  let deadline: string | undefined
+  if (dl) {
+    let h = +dl[1]
+    if (dl[3] === 'pm' && h < 12) h += 12
+    deadline = `${String(h).padStart(2, '0')}:${dl[2] ?? '00'}`
+  }
+  const toWork = hasAny(t, ['work', 'office', 'bureau', 'travail', 'job', 'meeting', 'reunion'])
+
+  // Split into stops on "and" / "et" / "+" / ";" only: commas usually carry details ("…shirt, size M").
+  const SPLIT = /\s+and\s+|\s*\+\s*|\s+et\s+|\s*;\s*/i
+  const parts = t.split(SPLIT).filter(p => p.trim().length > 1)
+  const items: MatchedItem[] = []
+  const seen = new Set<string>()
+  const rawParts = raw.split(SPLIT)
+  ;(parts.length ? parts : [t]).forEach((part, pi) => {
+    const rawPart = rawParts[pi] ?? raw
+    const attrs = extractAttrs(rawPart, part)
+    const brand = BRANDS.find(b => b.keys.some(k => hasWord(part, k)))
+    const type = ITEM_TYPES.find(it => hasAny(part, it.keys))
+    if (brand) {
+      const tp = type && brand.sells.includes(type.id) ? type : itemType(brand.fallback)
+      const key = brand.id + tp.id
+      if (!seen.has(key)) { seen.add(key); items.push(brandItem(brand, tp, attrs, `i${items.length}`, dest)) }
+      return
     }
-  }
-  if (found.length === 0) {
-    // Unknown request: RUN still takes it, with a runner-confirmed estimate.
-    const options = ['dep-ottawa', 'marche-griffin', 'dep-guy'].map(id => {
+    const entry = CATALOG.find(c => c.keys.some(k => (k.length <= 4 ? hasAny(part, [k]) : part.includes(k))))
+    if (entry && !seen.has(entry.product)) {
+      seen.add(entry.product)
+      const options = Object.entries(entry.prices).map(([storeId, p]) => {
+        const s = storeById(storeId)
+        const km = kmBetween(s.pos, dest)
+        return { storeId, price: Math.round(p * attrs.qty * 100) / 100, km, mins: etaFor(km, entry.shopMins) }
+      })
+      items.push({ id: `i${items.length}`, category: entry.category, product: entry.product + (attrs.qty > 1 && !entry.product.includes('×') ? ` × ${attrs.qty}` : ''), detail: entry.detail, options, custom: false, attrs, photoApproval: entry.category === 'flowers', ageCheck: false, anyStore: false })
+      return
+    }
+    if (type && GENERIC_CARRIERS[type.category] && !seen.has(type.id)) {
+      seen.add(type.id)
+      items.push(brandItem(undefined, type, attrs, `i${items.length}`, dest))
+    }
+  })
+
+  if (items.length === 0) {
+    // Unknown request: RUN still takes it. The runner locates it, then confirms item and price before buying.
+    const options = ['simons', 'dep-ottawa', 'marche-griffin'].map(id => {
       const s = storeById(id)
-      return { storeId: id, price: id === 'dep-guy' ? 22 : 25, km: s.km, mins: etaFor(s.km, 8) }
+      const km = kmBetween(s.pos, dest)
+      return { storeId: id, price: id === 'simons' ? 45 : 25, km, mins: etaFor(km, 12), label: 'Runner locates it' }
     })
-    found.push({ id: 'i0', category: 'anything', product: capitalize(text.trim()) || 'Custom request', detail: 'Your runner will confirm the exact item and price before buying', options, custom: true })
+    items.push({
+      id: 'i0', category: 'anything', product: capitalize(raw) || 'Custom request', detail: 'We’ll find a shop that has it. Your runner sends a photo and price before buying.',
+      options, custom: true, attrs: extractAttrs(raw, t), photoApproval: true, ageCheck: false, anyStore: true,
+    })
   }
-  return found.slice(0, 3)
+  return { items: items.slice(0, 3), budgetCap: budgetM ? +budgetM[1] : undefined, deadline, toWork }
 }
 
 export type Strategy = 'closest' | 'cheapest' | 'specific'
@@ -160,13 +363,16 @@ export interface Quote {
   subtotal: number
   taxes: number
   fee: number
+  priorityFee: number
   total: number
   mins: number
   runnerPay: number
   stops: number
 }
 
-export function quote(items: { option: Option; category: CategoryId }[]): Quote {
+export const PRIORITY_FEE = 3.99
+
+export function quote(items: { option: Option; category: CategoryId }[], opts: { priority?: boolean } = {}): Quote {
   const subtotal = items.reduce((s, i) => s + i.option.price, 0)
   const maxKm = Math.max(...items.map(i => i.option.km))
   const stops = items.length
@@ -174,12 +380,14 @@ export function quote(items: { option: Option; category: CategoryId }[]): Quote 
   let raw = 6.99 + Math.max(0, maxKm - 0.8) * 1.6 + (stops - 1) * 2.5 + (highValue ? 2 : 0)
   raw = Math.min(12.99, Math.max(6.99, raw))
   const fee = Math.max(6.99, Math.round(raw) - 0.01)
-  // Québec sales tax on taxable goods: GST 5% + QST 9.975%. Food basics and prescriptions are zero-rated.
+  const priorityFee = opts.priority ? PRIORITY_FEE : 0
+  // Québec sales tax on taxable goods: GST 5% + QST 9.975%. Basic groceries, bakery and prescriptions are zero-rated.
   const taxable = items.reduce((s, i) => s + (['bakery', 'groceries', 'parcel'].includes(i.category) || i.option.price === 0 ? 0 : i.option.price), 0)
   const taxes = round2(taxable * 0.14975)
-  const mins = Math.max(...items.map(i => i.option.mins)) + (stops - 1) * 7
-  const runnerPay = round2(fee * 0.72 + 1.5 * (stops - 1))
-  return { subtotal: round2(subtotal), taxes, fee, total: round2(subtotal + taxes + fee), mins, runnerPay, stops }
+  const base = Math.max(...items.map(i => i.option.mins)) + (stops - 1) * 7
+  const mins = opts.priority ? Math.max(12, Math.round(base * 0.72)) : base
+  const runnerPay = round2(fee * 0.72 + 1.5 * (stops - 1) + priorityFee * 0.75)
+  return { subtotal: round2(subtotal), taxes, fee, priorityFee, total: round2(subtotal + taxes + fee + priorityFee), mins, runnerPay, stops }
 }
 
 export const STAGES = [
@@ -234,6 +442,7 @@ export interface OfferedMission {
 }
 
 export const OFFERS: OfferedMission[] = [
+  { id: 'M-2416', title: 'Uniqlo white Oxford shirt · size M', storeId: 'uniqlo', dropAddress: '1000 Rue Sherbrooke O, 9th floor', dropArea: 'Downtown', drop: { x: 300, y: 30 }, budget: 60, pay: 9.1, km: 1.1, mins: 21, customer: 'Mathieu L.', instructions: ['Oxford shirt, white, regular fit, size M', 'Send a photo of the label before paying', 'Hand it to reception: meeting at 14:00'] },
   { id: 'M-2417', title: 'Butter croissants × 6 + baguette', storeId: 'griffon', dropAddress: '1500 Rue Basin', dropArea: 'Griffintown', drop: { x: 170, y: 240 }, budget: 32, pay: 7.85, km: 1.4, mins: 18, customer: 'Élodie P.', instructions: ['6 butter croissants, not almond', 'One traditional baguette', 'Ask for a paper bag, no plastic'] },
   { id: 'M-2418', title: 'USB-C 30 W charger', storeId: 'circuit-bonaventure', dropAddress: '1250 Boul. René-Lévesque O', dropArea: 'Downtown', drop: { x: 214, y: 120 }, budget: 45, pay: 8.4, km: 1.2, mins: 22, customer: 'Daniel K.', instructions: ['GaN charger, 30 W minimum', 'Must have a USB-C port', 'If none under $45, message before buying'] },
   { id: 'M-2419', title: 'Peonies bouquet for an anniversary', storeId: 'atelier-peel', dropAddress: '1001 Rue Ottawa', dropArea: 'Griffintown', drop: { x: 266, y: 244 }, budget: 80, pay: 10.2, km: 2.3, mins: 31, customer: 'Priya S.', instructions: ['Peonies if available, otherwise pink tulips', 'Card: “Happy 5 years — love, P.”', 'Keep upright in the bag'] },
@@ -277,7 +486,15 @@ export const MERCHANTS: Merchant[] = [
   { storeId: 'circuit-bonaventure', orders: 29, gmv: 1450, avgWait: 7.9, partner: false },
   { storeId: 'marche-griffin', orders: 38, gmv: 952, avgWait: 8.7, partner: false },
   { storeId: 'relais-wellington', orders: 22, gmv: 0, avgWait: 2.9, partner: true },
+  { storeId: 'uniqlo', orders: 57, gmv: 2851, avgWait: 9.8, partner: false },
+  { storeId: 'saq-downtown', orders: 49, gmv: 2210, avgWait: 5.2, partner: false },
+  { storeId: 'sephora', orders: 31, gmv: 1340, avgWait: 8.1, partner: false },
+  { storeId: 'apple', orders: 22, gmv: 9870, avgWait: 14.6, partner: false },
 ]
+
+// Demand signals (7 days, prototype data): what people ask for, by brand and outside the catalogue.
+export const BRAND_DEMAND: [string, number][] = [['Uniqlo', 46], ['Apple', 38], ['SAQ', 34], ['Sephora', 27], ['Lululemon', 21], ['Zara', 17], ['Starbucks', 15]]
+export const UNMATCHED_SAMPLES = ['Cat litter, 10 kg', 'Kids’ rain boots, size 11', 'Pokémon booster packs', 'A vintage brass lamp', 'Replacement Dyson filter']
 
 // Missions per hour for the ops chart, 7:00 → 22:00, per range.
 export const HOURLY: Record<'today' | '7d' | '30d', number[]> = {

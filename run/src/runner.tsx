@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowRight, Camera, Check, CheckCircle2, Clock, CreditCard, MapPin, Navigation, Package, Power, Receipt, Store as StoreIcon, Upload, Wallet, X } from 'lucide-react'
-import { cad, HOME, HOME_ADDRESS, OFFERS, RUNNER_START, RUNNERS, storeById, type OfferedMission, type Point } from './data'
+import { cad, OFFERS, RUNNER_START, RUNNERS, storeById, type OfferedMission, type Point } from './data'
 import { useApp } from './store'
 import { Avatar, Button, MapView, Pill, pointAlong, routeThrough, Sheet } from './ui'
 
@@ -8,7 +8,7 @@ type Step = 'toStore' | 'shopping' | 'receipt' | 'delivering' | 'handoff' | 'don
 const STEP_ORDER: Step[] = ['toStore', 'shopping', 'receipt', 'delivering', 'handoff', 'done']
 const STEP_LABEL: Record<Step, string> = { toStore: 'To store', shopping: 'Shop', receipt: 'Receipt', delivering: 'Deliver', handoff: 'Hand over', done: 'Done' }
 
-interface ActiveMission extends OfferedMission { live: boolean; substitution?: string; tipped?: number }
+interface ActiveMission extends OfferedMission { live: boolean; substitution?: string; tipped?: number; photo?: boolean; ageCheck?: boolean; handoff?: string }
 
 const me = RUNNERS[0]
 
@@ -27,13 +27,17 @@ export default function RunnerApp() {
   const liveOffer: ActiveMission | null = useMemo(() => {
     if (!liveOrder || liveOrder.controlled || liveOrder.cancelled || liveOrder.stage >= 2) return null
     const it = liveOrder.items[0]
+    const d = liveOrder.dest
     return {
-      id: liveOrder.id, live: true, title: liveOrder.items.map(i => i.product).join(' + '), storeId: it.option.storeId,
-      dropAddress: HOME_ADDRESS, dropArea: 'Griffintown', drop: HOME, budget: liveOrder.budget, pay: liveOrder.quote.runnerPay,
+      id: liveOrder.id, live: true, title: liveOrder.items.map(i => i.product + (i.attrs.size && i.attrs.size !== 'Runner asks' ? ` · size ${i.attrs.size}` : '')).join(' + '), storeId: it.option.storeId,
+      photo: liveOrder.photoApproval, ageCheck: liveOrder.ageCheck, handoff: d.handoff,
+      dropAddress: d.address, dropArea: d.area, drop: d.pos, budget: liveOrder.budget, pay: liveOrder.quote.runnerPay,
       km: it.option.km + 0.6, mins: liveOrder.quote.mins, customer: 'Alex M.',
       substitution: { ask: 'Message customer first', best: 'Best match within budget', none: 'No substitutes' }[liveOrder.substitution],
       instructions: [
-        ...liveOrder.items.map(i => `${i.product}: ${i.detail}`),
+        ...liveOrder.items.map(i => `${i.product}${i.attrs.size ? `, size ${i.attrs.size === 'Runner asks' ? '(send photos, customer decides)' : i.attrs.size}` : ''} · ${i.custom ? 'locate a shop that has it' : storeById(i.option.storeId).name}`),
+        ...(liveOrder.photoApproval ? ['Send a photo to the customer before paying'] : []),
+        ...(liveOrder.priority ? ['Priority: no batching, go straight there'] : []),
         ...(liveOrder.note ? [`Customer note: “${liveOrder.note}”`] : []),
         `Stay under ${cad(liveOrder.budget)} including tax`,
       ],
@@ -42,7 +46,7 @@ export default function RunnerApp() {
 
   const offers: ActiveMission[] = [
     ...(liveOffer ? [liveOffer] : []),
-    ...OFFERS.filter(o => !declined.includes(o.id) && !done.includes(o.id)).map(o => ({ ...o, live: false })),
+    ...OFFERS.filter(o => !declined.includes(o.id) && !done.includes(o.id)).map(o => ({ ...o, live: false, photo: o.storeId === 'uniqlo', handoff: o.dropArea === 'Downtown' ? 'Reception desk' : undefined })),
   ]
 
   const go = (s: Step) => {
@@ -179,7 +183,9 @@ export default function RunnerApp() {
                   </div>
                 </StepBody>
               )}
-              {step === 'shopping' && <Shopping mission={mission} onNext={() => go('receipt')} />}
+              {step === 'shopping' && <Shopping mission={mission} onNext={() => go('receipt')}
+                approval={mission.live ? liveOrder?.approval : undefined}
+                onSendPhoto={() => { if (mission.live && liveOrder) update(liveOrder.id, { approval: 'pending' }); toast('Photo sent to the customer') }} />}
               {step === 'receipt' && <ReceiptStep budget={mission.budget} storeName={store.name} onConfirm={(amount) => {
                 toast('Receipt verified. Customer notified.', 'ok')
                 setStep('delivering')
@@ -188,19 +194,19 @@ export default function RunnerApp() {
                   // Let the customer see "Item purchased" for a beat before the runner sets off.
                   setStage(mission.id, 3, { actualGoods: amount })
                   const id = mission.id
-                  setTimeout(() => setStage(id, 4), 3000)
+                  setTimeout(() => setStage(id, 4, undefined, 3), 3000)
                 }
               }} />}
               {step === 'delivering' && (
                 <StepBody title="Deliver to customer" icon={<Package size={18} />}>
-                  <Place label="Drop-off" name={mission.customer} address={`${mission.dropAddress} · ${mission.dropArea}`} extra="Buzz 1204 · leave with concierge if absent" />
+                  <Place label="Drop-off" name={mission.customer} address={`${mission.dropAddress} · ${mission.dropArea}`} extra={mission.handoff ?? 'Hand to the customer'} />
                   <div className="mt-4 grid grid-cols-[auto_1fr] gap-2">
                     <Button variant="soft" onClick={() => toast('Opening navigation…')}><Navigation size={17} /></Button>
                     <Button onClick={() => go('handoff')}>I’ve arrived <ArrowRight size={17} /></Button>
                   </div>
                 </StepBody>
               )}
-              {step === 'handoff' && <Handoff onConfirm={finish} />}
+              {step === 'handoff' && <Handoff onConfirm={finish} ageCheck={!!mission.ageCheck} />}
               {step === 'done' && (
                 <div className="text-center py-2 animate-rise">
                   <div className="mx-auto w-16 h-16 rounded-full bg-ok text-white grid place-items-center"><Check size={30} strokeWidth={3} /></div>
@@ -303,9 +309,19 @@ function Place({ label, name, address, extra }: { label: string; name: string; a
   )
 }
 
-function Shopping({ mission, onNext }: { mission: ActiveMission; onNext: () => void }) {
+function Shopping({ mission, onNext, approval, onSendPhoto }: { mission: ActiveMission; onNext: () => void; approval?: string; onSendPhoto: () => void }) {
   const [checked, setChecked] = useState<number[]>([])
-  const all = checked.length === mission.instructions.length
+  const [sent, setSent] = useState(false)
+  const [localOk, setLocalOk] = useState(false)
+  const allChecked = checked.length === mission.instructions.length
+  // Live orders wait for the real customer tap; sample missions approve themselves after a moment.
+  const approved = !mission.photo || (mission.live ? approval === 'approved' : localOk)
+  const all = allChecked && approved
+  const send = () => {
+    setSent(true)
+    onSendPhoto()
+    if (!mission.live) setTimeout(() => setLocalOk(true), 2200)
+  }
   return (
     <StepBody title="Shopping list" icon={<CheckCircle2 size={18} />}>
       <ul className="space-y-2">
@@ -330,7 +346,18 @@ function Shopping({ mission, onNext }: { mission: ActiveMission; onNext: () => v
         <span className="text-[11px] text-white/50">•••• 0917</span>
       </div>
       {mission.substitution && <p className="mt-2 text-[12px] text-mute">If unavailable: {mission.substitution}</p>}
-      <Button className="w-full mt-4" disabled={!all} onClick={onNext}>{all ? 'Paid · upload receipt' : `Check off ${mission.instructions.length - checked.length} more`}</Button>
+      {mission.photo && (
+        <div className={`mt-3 rounded-2xl p-3 flex items-center gap-3 ${approved ? 'bg-emerald-50' : 'bg-paper'}`}>
+          <Camera size={18} className={approved ? 'text-emerald-700' : 'text-mute'} />
+          <p className="flex-1 text-[13px]">
+            {approved ? <span className="text-emerald-800 font-medium">Customer approved the item</span>
+              : sent ? <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-run animate-pulse" /> Waiting for the customer…{mission.live ? ' (approve it in the Customer app)' : ''}</span>
+                : 'Customer wants to see it before you pay'}
+          </p>
+          {!sent && !approved && <button onClick={send} className="min-h-10 px-3 rounded-xl bg-ink text-white text-[13px] font-medium">Send photo</button>}
+        </div>
+      )}
+      <Button className="w-full mt-4" disabled={!all} onClick={onNext}>{all ? 'Paid · upload receipt' : !allChecked ? `Check off ${mission.instructions.length - checked.length} more` : 'Waiting for approval'}</Button>
     </StepBody>
   )
 }
@@ -400,17 +427,24 @@ function ReceiptStep({ budget, storeName, onConfirm }: { budget: number; storeNa
   )
 }
 
-function Handoff({ onConfirm }: { onConfirm: () => void }) {
+function Handoff({ onConfirm, ageCheck }: { onConfirm: () => void; ageCheck: boolean }) {
   const [pin, setPin] = useState('')
-  const ok = pin === '4821'
+  const [idOk, setIdOk] = useState(false)
+  const ok = pin === '4821' && (!ageCheck || idOk)
   return (
     <StepBody title="Confirm delivery" icon={<CheckCircle2 size={18} />}>
       <label htmlFor="pin" className="text-[14px] text-mute">Ask the customer for their 4-digit code</label>
       <input id="pin" inputMode="numeric" maxLength={4} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
         className="mt-2 w-full text-center font-display text-[32px] tracking-[0.5em] tnum rounded-2xl bg-paper min-h-16 outline-none focus:ring-2 focus:ring-ink/10" placeholder="••••" />
       <p className="mt-2 text-[12px] text-mute">Prototype code: 4821</p>
+      {ageCheck && (
+        <button role="checkbox" aria-checked={idOk} onClick={() => setIdOk(v => !v)} className={`mt-3 w-full flex items-center gap-3 p-3 rounded-2xl border text-left ${idOk ? 'border-ink bg-paper' : 'border-run'}`}>
+          <span className={`w-5 h-5 rounded-md border-2 grid place-items-center ${idOk ? 'bg-ink border-ink text-white' : 'border-line'}`}>{idOk && <Check size={12} strokeWidth={3} />}</span>
+          <span className="text-[14px]"><span className="font-medium block">ID checked: 18 or older</span><span className="text-[12px] text-mute">Alcohol delivery. No valid ID, no handoff.</span></span>
+        </button>
+      )}
       <div className="mt-4 grid grid-cols-2 gap-2">
-        <Button variant="soft" onClick={onConfirm}><Camera size={16} /> Photo proof</Button>
+        <Button variant="soft" disabled={ageCheck && !idOk} onClick={onConfirm}><Camera size={16} /> Photo proof</Button>
         <Button disabled={!ok} onClick={onConfirm}>Confirm</Button>
       </div>
     </StepBody>
