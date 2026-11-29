@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // RUN prototype: separate Vite app with its own toolchain.
+    "run/**",
   ]),
 ]);
 
